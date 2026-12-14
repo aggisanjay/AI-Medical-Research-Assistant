@@ -1,3 +1,4 @@
+import {ClaimReview, Passage} from "./EvidenceLab";
 import { useId, useState } from "react";
 import { motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
@@ -65,8 +66,9 @@ function Sources({ message }: { message: ChatMessage }) {
               <div className="flex items-center gap-2.5 text-[14px] text-white">
                 <FileText className="h-4 w-4 text-amber-300" />
                 <span className="truncate">{c.filename}</span>
-                <Chip color="#fbbf24" dot={false} className="ml-auto">{(c.score * 100).toFixed(0)}% match</Chip>
+                <Chip color="#fbbf24" dot={false} className="ml-auto">{c.ranker || "Source"} · {i+1}</Chip>
               </div>
+              <Passage item={{...c,text:c.excerpt||""}}/>
               {c.excerpt && <p className="mt-2 line-clamp-2 text-[13.5px] leading-relaxed text-white/55">{c.excerpt}…</p>}
             </Panel>
           ))}
@@ -167,6 +169,7 @@ export function MessageBubble({ message, onSuggestion }: Props) {
           </article>
         )}
 
+        <ClaimReview message={message}/>
         <Cost message={message} />
         <Sources message={message} />
 

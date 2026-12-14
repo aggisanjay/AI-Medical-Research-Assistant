@@ -55,6 +55,7 @@ app.get('/api/health', (req, res) => {
 });
 
 if (require.main === module) {
+  require("./services/alerts").start();
   const PORT = process.env.PORT || 5000;
   app.listen(PORT, () => {
     console.log(`🚀 Curalink Unified Medical Research Server running on port ${PORT}`);

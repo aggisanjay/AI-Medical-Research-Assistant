@@ -5,6 +5,7 @@ const documentSchema = new mongoose.Schema({
   userId: { type: String, required: true, index: true },
   filename: { type: String, required: true },
   mimeType: { type: String, required: true },
+  original: { type: Buffer, select: false },
   fileSize: { type: Number, required: true },
   status: {
     type: String,

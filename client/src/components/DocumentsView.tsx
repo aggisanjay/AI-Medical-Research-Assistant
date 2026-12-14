@@ -1,3 +1,4 @@
+import {EvidenceLab} from "./EvidenceLab";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, FileText, FileUp, Layers, Loader2, Trash2, Upload, X } from "lucide-react";
 import { api, type DocumentSummary } from "@/lib/api";
@@ -68,6 +69,7 @@ export function DocumentsView({ onDocumentsChange }: DocumentsViewProps) {
           </Btn>
         }
       />
+      <EvidenceLab documents={documents}/>
       <input ref={inputRef} type="file" accept=".txt,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
 
       <div className="grid gap-3.5 sm:grid-cols-3">

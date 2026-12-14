@@ -44,6 +44,7 @@ const messageSchema = new mongoose.Schema({
     metadata: mongoose.Schema.Types.Mixed
   }],
   documentChunks: [{
+    documentId:String,chunkId:String,page:Number,ranker:String,
     filename: String,
     score: Number,
     excerpt: String

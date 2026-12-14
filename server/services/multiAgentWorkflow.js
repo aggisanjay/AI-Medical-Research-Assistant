@@ -274,105 +274,18 @@ class MultiAgentWorkflowEngine {
 
       const synthesisText = state.synthesis || '';
 
-      // 1. Genuine citation extraction from synthesis
-      const extractedCitations = [];
-      const pmidMatches = synthesisText.match(/PMID:?\s*(\d+)/gi) || [];
-      pmidMatches.forEach(m => extractedCitations.push(m.replace(/\s+/g, '').toUpperCase()));
-
-      const nctMatches = synthesisText.match(/NCT\d{8}/gi) || [];
-      nctMatches.forEach(m => extractedCitations.push(m.toUpperCase()));
-
-      const bracketMatches = synthesisText.match(/\[([^\]]+)\]/g) || [];
-      bracketMatches.forEach(m => extractedCitations.push(m.replace(/[[\]]/g, '').trim()));
-
-      // 2. Validate citations against retrieved sources
-      const availableSources = [
-        ...state.rankedPublications.map(p => ({
-          title: (p.title || '').toLowerCase(),
-          id: (p.url || '').toLowerCase(),
-          authors: (p.authors || []).map(a => (a || '').toLowerCase())
-        })),
-        ...state.rankedTrials.map(t => ({
-          title: (t.title || t.briefTitle || '').toLowerCase(),
-          id: (t.nctId || '').toLowerCase(),
-          authors: []
-        })),
-        ...state.documentChunks.map(c => ({
-          title: (c.filename || '').toLowerCase(),
-          id: (c.filename || '').toLowerCase(),
-          authors: []
-        }))
+      const sources=[
+        ...state.documentChunks.slice(0,5).map((c,i)=>({...c,id:"D"+(i+1)})),
+        ...state.rankedPublications.map((p,i)=>({id:"P"+(i+1), filename:p.title,url:p.url,text:p.abstract || ""})),
+        ...state.rankedTrials.map((t,i)=>({id:"T"+(i+1),filename:t.title||t.briefTitle,url:t.url,text:t.briefSummary||t.summary||""}))
       ];
-
-      let verifiedCitationsCount = 0;
-      const uniqueCitations = [...new Set(extractedCitations)];
-
-      if (uniqueCitations.length > 0) {
-        for (const citation of uniqueCitations) {
-          const citLower = citation.toLowerCase();
-          const isMatch = availableSources.some(s =>
-            (s.id && s.id.includes(citLower)) ||
-            (s.title && (s.title.includes(citLower) || citLower.includes(s.title.substring(0, 20)))) ||
-            s.authors.some(a => a && citLower.includes(a))
-          );
-          if (isMatch) verifiedCitationsCount++;
-        }
-      } else {
-        // Fallback: check how many available sources are explicitly mentioned in text
-        for (const source of availableSources) {
-          if (source.title && source.title.length > 10 && synthesisText.toLowerCase().includes(source.title.substring(0, 30))) {
-            verifiedCitationsCount++;
-          }
-        }
-      }
-
-      const effectiveTotalCitations = uniqueCitations.length || Math.min(5, totalSources);
-      const citationPrecision = totalSources > 0 && effectiveTotalCitations > 0
-        ? parseFloat((Math.min(1.0, verifiedCitationsCount / effectiveTotalCitations)).toFixed(2))
-        : 0.0;
-
-      // 3. Genuine lexical groundedness check against source abstracts/chunks
-      const sourcePassagesText = [
-        ...state.rankedPublications.map(p => p.abstract || ''),
-        ...state.documentChunks.map(c => c.text || ''),
-        ...state.rankedTrials.map(t => `${t.title || ''} ${t.eligibility || ''}`)
-      ].join(' ').toLowerCase();
-
-      const synthesisSentences = synthesisText
-        .split(/(?<=[.?!])\s+/)
-        .map(s => s.trim())
-        .filter(s => s.length > 25 && !s.startsWith('#'));
-
-      let groundedSentencesCount = 0;
-      if (synthesisSentences.length > 0 && sourcePassagesText.length > 50) {
-        for (const sentence of synthesisSentences) {
-          const words = sentence.toLowerCase().match(/[a-z0-9]{4,}/g) || [];
-          if (words.length > 0) {
-            const matchedWords = words.filter(w => sourcePassagesText.includes(w));
-            if (matchedWords.length / words.length >= 0.35) {
-              groundedSentencesCount++;
-            }
-          }
-        }
-      }
-
-      const claimsGroundedRate = synthesisSentences.length > 0
-        ? parseFloat((groundedSentencesCount / synthesisSentences.length).toFixed(2))
-        : (totalSources > 0 ? 0.85 : 0.0);
-
-      const hallucinationCheck = claimsGroundedRate >= 0.40 ? 'PASSED' : 'FLAGGED_UNSUPPORTED_CLAIMS';
-
-      state.verifiedCitations = {
-        totalSourcesEvaluated: totalSources,
-        extractedCitationsCount: uniqueCitations.length,
-        verifiedCitationsCount,
-        citationPrecision,
-        hallucinationCheck,
-        claimsGroundedRate,
-        evaluatedSentencesCount: synthesisSentences.length,
-        groundedSentencesCount
+      const report=await require("./evidence").verify(synthesisText,sources);
+      state.verifiedCitations={
+        ...report,totalSourcesEvaluated:totalSources,extractedCitationsCount:report.citationCount,
+        verifiedCitationsCount:report.citationCorrect,evaluatedSentencesCount:report.claims.length,
+        groundedSentencesCount:report.supported,
+        hallucinationCheck:report.claimsGroundedRate===1?"SUPPORTED":"REVIEW_REQUIRED"
       };
-
       return state.verifiedCitations;
     });
 
@@ -407,10 +320,9 @@ class MultiAgentWorkflowEngine {
                             state.finalReport.toLowerCase().includes('medical');
 
       state.qualityAssessment = {
-        clinicalSafetyPassed: true,
+        reviewRequired: true,
         disclaimerPresent: hasDisclaimer,
-        confidenceScore: state.rankedPublications.length > 3 ? 'High' : 'Moderate',
-        dataIntegrityAudited: true
+        supportRate: state.verifiedCitations.claimsGroundedRate
       };
 
       return state.qualityAssessment;
@@ -419,6 +331,14 @@ class MultiAgentWorkflowEngine {
     const tokenCost = state.tokenCost || llmService.getLastTokenCost();
 
     // Save turn to conversation history
+    if(documentIds.length) {
+      const audit = state.verifiedCitations;
+      await require('../models/Research').Run.create({userId,
+        latency:workflowSteps.find(s=>s.agent==="Document Retrieval Agent")?.durationMs,
+        cost:tokenCost?.costUSD, correctness:audit.citationPrecision, faithfulness:audit.claimsGroundedRate,
+        ranker:state.documentChunks[0]?.ranker
+      }).catch(()=>logger.warn("Could not record retrieval metrics"));
+    }
     await contextService.addMessage(conversationId, {
       role: 'assistant',
       content: state.finalReport,
@@ -429,7 +349,7 @@ class MultiAgentWorkflowEngine {
       suggestedQuestions,
       workflowSteps,
       documentChunks: state.documentChunks.map(c => ({
-        filename: c.filename,
+        filename: c.filename, documentId:c.documentId, chunkId:c.chunkId, page:c.page, ranker:c.ranker,
         score: c.score,
         excerpt: (c.text || '').substring(0, 200)
       }))
@@ -480,7 +400,7 @@ class MultiAgentWorkflowEngine {
       publications: state.rankedPublications,
       clinicalTrials: state.rankedTrials,
       documentChunks: state.documentChunks.map(c => ({
-        filename: c.filename,
+        filename: c.filename, documentId:c.documentId, chunkId:c.chunkId, page:c.page, ranker:c.ranker,
         score: c.score,
         excerpt: (c.text || '').substring(0, 200)
       })),
