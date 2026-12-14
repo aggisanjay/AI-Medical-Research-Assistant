@@ -6,7 +6,8 @@ const chunkingService = require('./chunkingService');
 const embeddingService = require('./embeddingService');
 
 const DEFAULT_TOP_K = 5;
-const MIN_SIMILARITY = 0.15;
+const search = require('./search');
+const { terms } = require('./evidence');
 
 class RagService {
   async ingestFile(file, userId) {
@@ -24,20 +25,34 @@ class RagService {
     await doc.save();
 
     try {
-      const text = await documentParserService.parse(file);
-      const chunks = chunkingService.chunk(text);
+      const pages=[];
+      if (file.mimetype==='application/pdf' && documentParserService.validate(file).valid) {
+        doc.original=file.buffer;
+        try {
+          await require('pdf-parse')(file.buffer,{pagerender:async page=>{
+            const content=await page.getTextContent();
+            const text=content.items.map(item=>item.str).join(' ').trim();
+            pages.push({text,page:page.pageNumber});
+            return text;
+          }});
+        } catch { pages.length=0; }
+      }
+      if(!pages.some(p=>p.text))pages.push({text:await documentParserService.parse(file)});
+      const blocks=pages.flatMap(p=>chunkingService.chunk(p.text).map(text=>({text,page:p.page})));
+      const chunks=blocks.map(b=>b.text);
 
       if (chunks.length === 0) {
         throw new Error('No content could be extracted from document');
       }
 
-      const embeddings = await embeddingService.embedBatch(chunks);
+      const embeddings = [];
+      for(let i=0;i<chunks.length;i+=32)embeddings.push(...await embeddingService.embedBatch(chunks.slice(i,i+32)));
       const chunkDocs = chunks.map((chunkText, index) => ({
         chunkId: uuidv4(),
         documentId,
         userId,
         index,
-        text: chunkText,
+        text: chunkText, page: blocks[index].page, terms: [...new Set(terms(chunkText))],
         tokenEstimate: chunkingService.estimateTokens(chunkText),
         embedding: embeddings[index]
       }));
@@ -46,7 +61,7 @@ class RagService {
 
       doc.status = 'ready';
       doc.chunkCount = chunks.length;
-      doc.charCount = text.length;
+      doc.charCount = pages.reduce((n,p)=>n+p.text.length,0);
       await doc.save();
 
       return doc;
@@ -74,7 +89,7 @@ class RagService {
   }
 
   /**
-   * Retrieve top-k chunks by cosine similarity.
+   * Fuse keyword and vector candidates, then rerank the shortlist.
    * Scoped to userId + documentIds. Returns ranked chunks with scores.
    */
   async retrieve(query, userId, documentIds, topK = DEFAULT_TOP_K) {
@@ -90,35 +105,7 @@ class RagService {
 
     if (readyDocs.length === 0) return [];
 
-    const validIds = readyDocs.map(d => d.documentId);
-    const chunks = await DocumentChunk.find({
-      userId,
-      documentId: { $in: validIds }
-    });
-
-    if (chunks.length === 0) return [];
-
-    const queryEmbedding = await embeddingService.embed(query);
-    const docMap = Object.fromEntries(readyDocs.map(d => [d.documentId, d]));
-
-    const scored = chunks
-      .map(chunk => {
-        const score = embeddingService.cosineSimilarity(queryEmbedding, chunk.embedding);
-        return {
-          chunkId: chunk.chunkId,
-          documentId: chunk.documentId,
-          filename: docMap[chunk.documentId]?.filename || 'Unknown',
-          index: chunk.index,
-          text: chunk.text,
-          score: Math.round(score * 1000) / 1000
-        };
-      })
-      .filter(c => c.score >= MIN_SIMILARITY)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, topK);
-
-    return scored;
+    return search(query,userId,readyDocs,Math.min(50,Math.max(1,topK)));
   }
 }
-
 module.exports = new RagService();

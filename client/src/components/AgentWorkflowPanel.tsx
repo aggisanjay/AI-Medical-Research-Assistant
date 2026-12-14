@@ -14,7 +14,7 @@ export const PIPELINE: { name: string; cfg: Cfg }[] = [
   { name: "Study Extraction Agent", cfg: { icon: Filter, color: "#fbbf24", desc: "Extracts study design and PICO fields from each source" } },
   { name: "Evidence Comparison Agent", cfg: { icon: Scale, color: "#fbbf24", desc: "Compares the extracted studies side by side" } },
   { name: "Research Synthesis Agent", cfg: { icon: Sparkles, color: "#a78bfa", desc: "Drafts the answer from the retrieved evidence" } },
-  { name: "Citation Verification Agent", cfg: { icon: ShieldCheck, color: "#34d399", desc: "Checks every PMID, trial ID and citation against retrieved sources" } },
+  { name: "Citation Verification Agent", cfg: { icon: ShieldCheck, color: "#34d399", desc: "Checks source tags and flags claims that still need review" } },
   { name: "Report Generation Agent", cfg: { icon: FileSpreadsheet, color: "#34d399", desc: "Assembles the structured report" } },
   { name: "Quality Evaluation Agent", cfg: { icon: Award, color: "#34d399", desc: "Reviews the finished report before it is returned" } },
 ];
