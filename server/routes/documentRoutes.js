@@ -5,6 +5,7 @@ const documentController = require('../controllers/documentController');
 const { requireClerkAuth } = require('../middleware/clerkAuth');
 
 router.use(requireClerkAuth);
+router.use("/lab", require("./research"));
 
 router.post('/upload', upload.single('file'), documentController.upload);
 router.get('/', documentController.list);
