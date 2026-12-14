@@ -45,6 +45,7 @@ export interface WorkflowStep {
 }
 
 export interface DocumentChunkRef {
+  documentId?:string;chunkId?:string;page?:number;ranker?:string;
   filename: string;
   score: number;
   excerpt?: string;
@@ -151,6 +152,12 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  lab: <T,>(action="",body?:unknown,method=body?"POST":"GET")=>http<T>("/documents/lab"+action,{method,body:body?JSON.stringify(body):undefined}),
+  pdf: async (id:string) => {
+    const res=await fetch(API_BASE+"/documents/lab/pdf/"+encodeURIComponent(id),{headers:await authHeaders()});
+    if(!res.ok) throw new Error("Original unavailable");
+    return res.arrayBuffer();
+  },
   sendMessage: (payload: SendMessagePayload) =>
     http<{ success: boolean; conversationId: string; data: ResearchResponse }>(
       "/chat/message",
